@@ -1307,7 +1307,7 @@ pub enum AudioOutputRoute {
 }
 
 #[derive(Debug, Clone)]
-#[cfg_attr(test, allow(clippy::large_enum_variant))]
+#[allow(clippy::large_enum_variant)]
 enum ResolvedAudioOutput {
     Usb {
         matcher: UsbDacMatcher,
