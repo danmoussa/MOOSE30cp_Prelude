@@ -434,7 +434,25 @@ fn open_port(path: &Path, baud: u32) -> Result<File, String> {
         .map_err(|error| context("making blocking", &error))?;
     // Drop the ESP32 boot banner and anything else queued before we arrived.
     termios::tcflush(&file, FlushArg::TCIOFLUSH).map_err(|error| context("flushing", &error))?;
+    set_low_latency(path);
     Ok(file)
+}
+
+/// FTDI chips hold received bytes for up to 16 ms before sending them to the
+/// host. One millisecond keeps the echo round trip and heartbeat timing tight.
+/// Best effort: other USB-serial chips have no such setting.
+fn set_low_latency(path: &Path) {
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return;
+    };
+    let Some(name) = real.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    let knob = format!("/sys/class/tty/{name}/device/latency_timer");
+    match std::fs::write(&knob, "1") {
+        Ok(()) => tracing::info!("set {knob} to 1 ms"),
+        Err(error) => tracing::debug!("could not set {knob}: {error}"),
+    }
 }
 
 fn ip_binary() -> Result<&'static str, String> {
