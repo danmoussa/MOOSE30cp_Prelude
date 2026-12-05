@@ -1,0 +1,3 @@
+# MOOSE30 adapter (M5Stack Atom Lite whose FTDI USB product string is "MOOSE30"):
+# a stable /dev/moose30 name for preluded's adapter scan.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{product}=="MOOSE30", SYMLINK+="moose30"

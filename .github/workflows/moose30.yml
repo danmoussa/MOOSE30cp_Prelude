@@ -1,0 +1,44 @@
+# Checks the MOOSE30 fork on every push: the new crate's tests, and that the
+# whole workspace (with the hooks) still compiles and passes clippy.
+name: moose30
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  moose30-crate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Test the moose30 crate
+        run: cargo test --locked -p prelude-moose30
+      - name: Clippy on the moose30 crate
+        run: cargo clippy --locked -p prelude-moose30 --all-targets -- -D warnings
+
+  workspace:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: System libraries for the media and USB crates
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libusb-1.0-0-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev \
+            libdbus-1-dev libwayland-dev libxkbcommon-dev libasound2-dev
+      - name: Check the daemon with the Linux media backend
+        run: cargo check --locked -p preluded -p preludectl --features preluded/linux-media --all-targets
+      - name: Daemon config tests (includes the [moose30] section)
+        run: cargo test --locked -p preluded --lib config
+      - name: Wireless crate tests (access point)
+        run: cargo test --locked -p prelude-wireless
+      - name: Clippy on the crates MOOSE30 touches
+        run: cargo clippy --locked -p prelude-wireless -p preluded --features preluded/linux-media -- -D warnings

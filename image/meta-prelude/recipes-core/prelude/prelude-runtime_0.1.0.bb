@@ -11,6 +11,9 @@ SRC_URI += " \
     file://99-zz-prelude-backlight.rules \
     file://99-prelude-usb-power.rules \
     file://mt76_usb.conf \
+    file://99-moose30.rules \
+    file://moose30-modules.conf \
+    file://moose30-aloop.conf \
     file://prelude-usb-host.service \
     file://prelude-host-trial-next-boot.service \
     file://prelude-host-health.service \
@@ -96,6 +99,15 @@ do_install() {
     install -d ${D}${sysconfdir}/modprobe.d
     install -m 0644 ${UNPACKDIR}/mt76_usb.conf \
         ${D}${sysconfdir}/modprobe.d/
+    # MOOSE30 adapter mode: /dev/moose30 symlink and the ALSA loopback its aux
+    # output is fed from.
+    install -m 0644 ${UNPACKDIR}/99-moose30.rules \
+        ${D}${sysconfdir}/udev/rules.d/
+    install -m 0644 ${UNPACKDIR}/moose30-aloop.conf \
+        ${D}${sysconfdir}/modprobe.d/
+    install -d ${D}${sysconfdir}/modules-load.d
+    install -m 0644 ${UNPACKDIR}/moose30-modules.conf \
+        ${D}${sysconfdir}/modules-load.d/moose30.conf
     install -m 0644 ${UNPACKDIR}/prelude-usb-host.service ${D}${systemd_system_unitdir}/
     install -m 0644 ${UNPACKDIR}/prelude-host-trial-next-boot.service ${D}${systemd_system_unitdir}/
     install -m 0644 ${UNPACKDIR}/prelude-host-health.service ${D}${systemd_system_unitdir}/
@@ -186,6 +198,9 @@ SUMMARY:${PN}-dev-config = "Experimental projection configuration and provisioni
 FILES:${PN}:append = " \
     ${sysconfdir}/systemd/system/systemd-backlight@backlight:backlight.service \
     ${sysconfdir}/udev/rules.d/99-zz-prelude-backlight.rules \
+    ${sysconfdir}/udev/rules.d/99-moose30.rules \
+    ${sysconfdir}/modprobe.d/moose30-aloop.conf \
+    ${sysconfdir}/modules-load.d/moose30.conf \
     ${nonarch_libdir}/tmpfiles.d/prelude.conf \
     ${datadir}/prelude/*.nv12 \
     ${systemd_system_unitdir}/preluded.service.d/30-wireless.conf \

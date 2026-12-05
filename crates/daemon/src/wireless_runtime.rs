@@ -865,11 +865,17 @@ fn supervise_access_point(
             channel_width_mhz,
             ..wireless.clone()
         };
-        let interface = wifi_interface(&wireless);
+        // A linked MOOSE30 adapter runs the radio itself and stands in for the
+        // USB Wi-Fi adapter; with none attached this is the upstream path.
+        let moose30 = prelude_moose30::active();
+        let interface = match &moose30 {
+            Some(link) => Some(link.interface.clone()),
+            None => wifi_interface(&wireless),
+        };
         wifi_present.store(interface.is_some(), Ordering::Relaxed);
         let Some(interface) = interface else {
             if !waiting_logged {
-                tracing::info!("waiting for a USB Wi-Fi adapter");
+                tracing::info!("waiting for a USB Wi-Fi adapter or a MOOSE30 adapter");
                 waiting_logged = true;
             }
             sleep_unless_stopped(stop, Duration::from_secs(1));
@@ -877,7 +883,14 @@ fn supervise_access_point(
         };
         waiting_logged = false;
         if let Err(error) = run_access_point(
-            &wireless, &interface, state_dir, projection, shared, radio, stop,
+            &wireless,
+            &interface,
+            moose30.as_ref(),
+            state_dir,
+            projection,
+            shared,
+            radio,
+            stop,
         ) {
             tracing::warn!(interface, %error, "wireless access point stopped");
         }
@@ -908,17 +921,30 @@ fn wifi_interface(wireless: &WirelessConfig) -> Option<String> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_access_point(
     wireless: &WirelessConfig,
     interface: &str,
+    moose30: Option<&prelude_moose30::LinkInfo>,
     state_dir: &Path,
     projection: &ProjectionListener,
     shared: &SharedAccessPoint,
     radio: &SharedRadio,
     stop: &AtomicBool,
 ) -> Result<()> {
-    let config = resolve_access_point(wireless, interface, state_dir)?;
-    let mut access_point = AccessPoint::start(config)
+    let mut config = resolve_access_point(wireless, interface, state_dir)?;
+    let started = match moose30 {
+        // The adapter's hotspot is already on the air: hand the iPhone its
+        // SSID, passphrase and channel, and serve DHCP on the bridged port.
+        Some(link) => {
+            config.ssid.clone_from(&link.ident.ssid);
+            config.passphrase.clone_from(&link.ident.passphrase);
+            config.channel = link.ident.channel;
+            AccessPoint::start_external(config)
+        }
+        None => AccessPoint::start(config),
+    };
+    let mut access_point = started
         .map_err(|error| Error::Runtime(format!("starting the access point failed: {error}")))?;
     let listener = TcpListener::bind(SocketAddrV4::new(
         wireless.access_point_address,
@@ -937,6 +963,9 @@ fn run_access_point(
     while !stop.load(Ordering::Relaxed)
         && !projection.usb_projection.load(Ordering::Acquire)
         && current_radio(radio, wireless) == (wireless.channel, wireless.channel_width_mhz)
+        // A MOOSE30 that drops or relinks gets a fresh network port; restart
+        // on it rather than keep serving the old one.
+        && moose30.is_none_or(prelude_moose30::LinkInfo::is_current)
     {
         match listener.accept() {
             Ok((stream, peer)) => accept_projection(wireless, interface, projection, stream, peer),

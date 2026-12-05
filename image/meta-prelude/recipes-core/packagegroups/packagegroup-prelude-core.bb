@@ -65,6 +65,10 @@ RDEPENDS:${PN} = " \
     kernel-module-r8152 \
     kernel-module-cdc-acm \
     kernel-module-usbmon \
+    \
+    kernel-module-usbserial \
+    kernel-module-ftdi-sio \
+    kernel-module-snd-aloop \
 "
 
 # Wireless projection: onboard BCM20703A2 Bluetooth carries the bootstrap and a

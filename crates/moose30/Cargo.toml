@@ -1,0 +1,20 @@
+[package]
+name = "prelude-moose30"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+description = "MOOSE30 adapter mode: an Atom Lite that powers the Car Thing, hosts the Wi-Fi network and plays music out its aux jack"
+
+[dependencies]
+serde.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { workspace = true, features = ["fs", "term"] }
+tun = "0.8.4"
+
+[lints]
+workspace = true

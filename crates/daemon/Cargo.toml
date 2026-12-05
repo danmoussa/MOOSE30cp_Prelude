@@ -20,6 +20,7 @@ prelude-control = { path = "../carplay-control" }
 prelude-iap2 = { path = "../iap2" }
 prelude-media = { path = "../carplay-media", default-features = false }
 prelude-mfi = { path = "../mfi" }
+prelude-moose30 = { path = "../moose30" }
 prelude-net = { path = "../carplay-net" }
 prelude-tls-psk = { path = "../tls-psk" }
 prelude-usb-carkit = { path = "../usb-carkit" }

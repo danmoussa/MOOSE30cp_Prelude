@@ -598,6 +598,8 @@ pub struct DaemonConfig {
     pub media: MediaConfig,
     pub platform: PlatformConfig,
     pub wireless: WirelessConfig,
+    /// MOOSE30 adapter mode (see the `prelude-moose30` crate).
+    pub moose30: prelude_moose30::Moose30Config,
 }
 
 impl Default for DaemonConfig {
@@ -612,6 +614,7 @@ impl Default for DaemonConfig {
             media: MediaConfig::default(),
             platform: PlatformConfig::default(),
             wireless: WirelessConfig::default(),
+            moose30: prelude_moose30::Moose30Config::default(),
         }
     }
 }
@@ -644,6 +647,7 @@ impl DaemonConfig {
             ));
         }
         self.wireless.validate()?;
+        self.moose30.validate().map_err(Error::Config)?;
         if !self.state_dir.is_absolute() {
             return Err(Error::Config(
                 "state_dir must be an absolute path".to_owned(),
@@ -1067,6 +1071,18 @@ impl DaemonConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn moose30_section_parses_and_is_validated() {
+        let config = super::DaemonConfig::from_toml(
+            "[moose30]\nenabled = true\ninterface = \"moose30\"\nbaud = 1500000\n",
+        )
+        .expect("valid moose30 section");
+        assert!(config.moose30.enabled);
+        assert_eq!(config.moose30.baud, 1_500_000);
+        assert!(super::DaemonConfig::from_toml("[moose30]\nbaud = 12345\n").is_err());
+        assert!(super::DaemonConfig::from_toml("[moose30]\nunknown_key = 1\n").is_err());
+    }
+
     use super::*;
 
     #[derive(Debug)]

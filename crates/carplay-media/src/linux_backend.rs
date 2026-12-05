@@ -1299,6 +1299,9 @@ impl LinuxAudioBackendConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioOutputRoute {
     UsbAlsa(UsbDacMatcher),
+    /// A fixed ALSA playback device, for outputs that are not a USB sound card
+    /// (the MOOSE30 adapter's aux output is fed from an ALSA loopback).
+    Alsa(String),
     #[cfg(test)]
     TestAlsa(String),
 }
@@ -1311,8 +1314,13 @@ enum ResolvedAudioOutput {
         endpoint: AlsaEndpoint,
         device: String,
     },
+    Fixed {
+        device: String,
+    },
     #[cfg(test)]
-    Test { device: String },
+    Test {
+        device: String,
+    },
 }
 
 impl ResolvedAudioOutput {
@@ -1328,6 +1336,7 @@ impl ResolvedAudioOutput {
                     device,
                 })
             }
+            AudioOutputRoute::Alsa(device) => Ok(Self::Fixed { device }),
             #[cfg(test)]
             AudioOutputRoute::TestAlsa(device) => Ok(Self::Test { device }),
         }
@@ -1335,7 +1344,7 @@ impl ResolvedAudioOutput {
 
     fn device(&self) -> &str {
         match self {
-            Self::Usb { device, .. } => device,
+            Self::Usb { device, .. } | Self::Fixed { device } => device,
             #[cfg(test)]
             Self::Test { device } => device,
         }
@@ -1346,6 +1355,7 @@ impl ResolvedAudioOutput {
             Self::Usb {
                 matcher, endpoint, ..
             } => revalidate_usb_dac(Path::new("/sys"), matcher, endpoint),
+            Self::Fixed { .. } => Ok(()),
             #[cfg(test)]
             Self::Test { .. } => Ok(()),
         }

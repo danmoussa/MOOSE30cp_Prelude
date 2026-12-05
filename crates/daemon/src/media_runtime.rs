@@ -799,12 +799,17 @@ fn preflight_audio_output(
     let mut unavailable = None;
     let mut route = if audio_output_enabled {
         match config.audio {
-            AudioBackend::AlsaUsb => Some(AudioOutputRoute::UsbAlsa(matcher(
-                config
-                    .usb_dac
-                    .as_ref()
-                    .ok_or_else(|| "live media has no USB DAC matcher".to_owned())?,
-            )?)),
+            AudioBackend::AlsaUsb => Some(match prelude_moose30::audio_output_device() {
+                // A linked MOOSE30 adapter plays CarPlay audio out its aux jack,
+                // fed from an ALSA loopback; otherwise the upstream USB DAC route.
+                Some(device) => AudioOutputRoute::Alsa(device),
+                None => AudioOutputRoute::UsbAlsa(matcher(
+                    config
+                        .usb_dac
+                        .as_ref()
+                        .ok_or_else(|| "live media has no USB DAC matcher".to_owned())?,
+                )?),
+            }),
             _ => return Err("live media has no supported audio route".to_owned()),
         }
     } else {

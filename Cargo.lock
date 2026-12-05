@@ -1877,6 +1877,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prelude-moose30"
+version = "0.1.4"
+dependencies = [
+ "nix 0.30.1",
+ "serde",
+ "tracing",
+ "tun",
+]
+
+[[package]]
 name = "prelude-net"
 version = "0.1.4"
 dependencies = [
@@ -1988,6 +1998,7 @@ dependencies = [
  "prelude-iap2",
  "prelude-media",
  "prelude-mfi",
+ "prelude-moose30",
  "prelude-net",
  "prelude-tls-psk",
  "prelude-usb-carkit",

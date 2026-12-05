@@ -299,7 +299,8 @@ pub struct AccessPointStatus {
 pub struct AccessPoint {
     config: AccessPointConfig,
     status: AccessPointStatus,
-    hostapd: Child,
+    /// `None` when the radio is run by an external adapter (see [`AccessPoint::start_external`]).
+    hostapd: Option<Child>,
     dnsmasq: Child,
 }
 
@@ -353,23 +354,8 @@ impl AccessPoint {
             }
         }
 
-        fs::write(config.dnsmasq_path(), render_dnsmasq(&config))
-            .map_err(|error| Error::io_context("writing dnsmasq.conf", error))?;
-        let dnsmasq = Command::new("dnsmasq")
-            .args(dnsmasq_args(&config.dnsmasq_path()))
-            .stdin(Stdio::null())
-            .spawn()
-            .map_err(|error| Error::io_context("starting dnsmasq", error))?;
-
-        let status = AccessPointStatus {
-            bssid: interface_mac(&config.interface)?,
-            width,
-            ipv4: config.address,
-            ipv6_link_local: interface_link_local(&config.interface),
-            interface_index: nix::net::if_::if_nametoindex(config.interface.as_str()).map_err(
-                |error| Error::io_context("resolving the AP interface index", error.into()),
-            )?,
-        };
+        let dnsmasq = spawn_dnsmasq(&config)?;
+        let status = interface_status(&config, width)?;
         tracing::info!(
             ssid = config.ssid,
             channel = config.channel,
@@ -380,9 +366,56 @@ impl AccessPoint {
         Ok(Self {
             config,
             status,
-            hostapd,
+            hostapd: Some(hostapd),
             dnsmasq,
         })
+    }
+
+    /// Serves an access point whose radio is run by an external adapter, such
+    /// as a MOOSE30, which hosts the Wi-Fi network itself and passes every frame
+    /// to `config.interface` (a virtual network port carrying the hotspot MAC).
+    /// Addressing and DHCP work as in [`AccessPoint::start`]; there is no
+    /// regulatory setup and no hostapd, and `config.channel` must already be the
+    /// adapter's channel.
+    pub fn start_external(config: AccessPointConfig) -> Result<Self> {
+        config.validate()?;
+        fs::create_dir_all(&config.run_dir)
+            .map_err(|error| Error::io_context("creating the access point run directory", error))?;
+        run("ip", &["link", "set", &config.interface, "down"])?;
+        run("ip", &["addr", "flush", "dev", &config.interface])?;
+        run(
+            "ip",
+            &[
+                "addr",
+                "add",
+                &format!("{}/24", config.address),
+                "dev",
+                &config.interface,
+            ],
+        )?;
+        run("ip", &["link", "set", &config.interface, "up"])?;
+
+        let width = config.width.min(ChannelWidth::widest_for(config.channel));
+        let dnsmasq = spawn_dnsmasq(&config)?;
+        let status = interface_status(&config, width)?;
+        tracing::info!(
+            ssid = config.ssid,
+            channel = config.channel,
+            ?width,
+            bssid = status.bssid,
+            "wireless projection access point is up on an external adapter"
+        );
+        Ok(Self {
+            config,
+            status,
+            hostapd: None,
+            dnsmasq,
+        })
+    }
+
+    /// True when an external adapter, not hostapd, runs the radio.
+    pub const fn is_external(&self) -> bool {
+        self.hostapd.is_none()
     }
 
     pub const fn config(&self) -> &AccessPointConfig {
@@ -401,6 +434,7 @@ impl AccessPoint {
                 .join("hostapd")
                 .join(&self.config.interface),
             run_dir: self.config.run_dir.clone(),
+            managed: self.hostapd.is_some(),
         }
     }
 
@@ -412,27 +446,59 @@ impl AccessPoint {
     }
 
     pub fn check(&mut self) -> Result<()> {
-        for (name, child) in [
-            ("hostapd", &mut self.hostapd),
-            ("dnsmasq", &mut self.dnsmasq),
-        ] {
-            if let Some(status) = child
-                .try_wait()
-                .map_err(|error| Error::io_context("polling access point processes", error))?
-            {
-                return Err(Error::ProcessExited {
-                    name,
-                    status: status.to_string(),
-                });
-            }
+        if self.hostapd.is_none()
+            && !Path::new("/sys/class/net")
+                .join(&self.config.interface)
+                .exists()
+        {
+            return Err(Error::AccessPointStart(
+                "the external adapter's network port went away",
+            ));
         }
-        Ok(())
+        if let Some(hostapd) = self.hostapd.as_mut() {
+            poll_child("hostapd", hostapd)?;
+        }
+        poll_child("dnsmasq", &mut self.dnsmasq)
     }
+}
+
+fn poll_child(name: &'static str, child: &mut Child) -> Result<()> {
+    if let Some(status) = child
+        .try_wait()
+        .map_err(|error| Error::io_context("polling access point processes", error))?
+    {
+        return Err(Error::ProcessExited {
+            name,
+            status: status.to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn spawn_dnsmasq(config: &AccessPointConfig) -> Result<Child> {
+    fs::write(config.dnsmasq_path(), render_dnsmasq(config))
+        .map_err(|error| Error::io_context("writing dnsmasq.conf", error))?;
+    Command::new("dnsmasq")
+        .args(dnsmasq_args(&config.dnsmasq_path()))
+        .stdin(Stdio::null())
+        .spawn()
+        .map_err(|error| Error::io_context("starting dnsmasq", error))
+}
+
+fn interface_status(config: &AccessPointConfig, width: ChannelWidth) -> Result<AccessPointStatus> {
+    Ok(AccessPointStatus {
+        bssid: interface_mac(&config.interface)?,
+        width,
+        ipv4: config.address,
+        ipv6_link_local: interface_link_local(&config.interface),
+        interface_index: nix::net::if_::if_nametoindex(config.interface.as_str())
+            .map_err(|error| Error::io_context("resolving the AP interface index", error.into()))?,
+    })
 }
 
 impl Drop for AccessPoint {
     fn drop(&mut self) {
-        for child in [&mut self.dnsmasq, &mut self.hostapd] {
+        for child in std::iter::once(&mut self.dnsmasq).chain(self.hostapd.as_mut()) {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -446,6 +512,9 @@ impl Drop for AccessPoint {
 pub struct StationControl {
     socket: PathBuf,
     run_dir: PathBuf,
+    /// False when an external adapter runs the radio: there is no hostapd to
+    /// deny or deauthenticate stations, so those requests succeed as no-ops.
+    managed: bool,
 }
 
 impl StationControl {
@@ -466,6 +535,13 @@ impl StationControl {
     }
 
     fn command(&self, command: &str) -> Result<()> {
+        if !self.managed {
+            tracing::debug!(
+                command,
+                "no hostapd on an external adapter; station request skipped"
+            );
+            return Ok(());
+        }
         static NEXT_CLIENT: AtomicU64 = AtomicU64::new(0);
         let client = self.run_dir.join(format!(
             "hostapd-client-{}-{}",

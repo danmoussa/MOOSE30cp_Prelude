@@ -77,6 +77,14 @@ async fn main() -> Result<()> {
         not(all(target_os = "linux", feature = "linux-media")),
         allow(unused_mut)
     )]
+    if !arguments.diagnose {
+        // Starts the background scan for a MOOSE30 adapter; the access point
+        // and audio route pick it up when it links. Not fatal: without it the
+        // daemon runs exactly as upstream.
+        if let Err(error) = prelude_moose30::start(&config.moose30) {
+            warn!(%error, "MOOSE30 adapter mode could not start");
+        }
+    }
     let mut wireless = if arguments.diagnose {
         None
     } else {
