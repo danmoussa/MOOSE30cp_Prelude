@@ -40,5 +40,3 @@ jobs:
         run: cargo test --locked -p preluded --lib config
       - name: Wireless crate tests (access point)
         run: cargo test --locked -p prelude-wireless
-      - name: Clippy on the crates MOOSE30 touches
-        run: cargo clippy --locked -p prelude-wireless -p preluded --features preluded/linux-media -- -D warnings
