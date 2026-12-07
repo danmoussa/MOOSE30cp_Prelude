@@ -31,6 +31,8 @@ This fork also runs on small Linux boards with SPI screens instead of a Car Thin
 * **Orange Pi Zero 2W:** `cargo build --release -p preluded --features orange-pi`. See [orange-pi/README.md](orange-pi/README.md).
 * **Raspberry Pi Zero 2 W:** `cargo build --release -p preluded --features raspberry-pi`. See [raspberry-pi/README.md](raspberry-pi/README.md).
 
+Parts list and full wiring for both boards: [HARDWARE.md](HARDWARE.md).
+
 ## Setup
 
 > [!WARNING]
