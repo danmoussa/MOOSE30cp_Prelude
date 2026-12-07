@@ -43,13 +43,25 @@ pub struct InputDeviceProfile {
     pub absolute_ranges: BTreeMap<u16, (i32, i32)>,
 }
 
+/// Keys a device must declare to be accepted as the GPIO key device. The
+/// Car Thing has all seven; single-board builds only need a knob push and Back.
+#[cfg(not(feature = "knob-input"))]
+fn required_gpio_keys() -> Vec<GpioKey> {
+    GpioKey::all().into_iter().collect()
+}
+
+#[cfg(feature = "knob-input")]
+fn required_gpio_keys() -> Vec<GpioKey> {
+    vec![GpioKey::Select, GpioKey::Back]
+}
+
 impl InputDeviceProfile {
     pub fn matches_role(&self, role: DeviceRole, exact_kernel_name: &str) -> bool {
         if self.kernel_name != exact_kernel_name {
             return false;
         }
         match role {
-            DeviceRole::GpioKeys => GpioKey::all()
+            DeviceRole::GpioKeys => required_gpio_keys()
                 .into_iter()
                 .all(|key| self.keys.contains(&key.linux_code())),
             DeviceRole::Rotary => self.relative_axes.contains(&REL_HWHEEL),

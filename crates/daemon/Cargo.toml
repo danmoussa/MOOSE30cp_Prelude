@@ -10,6 +10,19 @@ publish = false
 [features]
 default = ["linux-media"]
 linux-media = ["prelude-media/linux-backend"]
+# Raspberry Pi Zero 2 W with SPI screens instead of the Car Thing panel.
+raspberry-pi = [
+    "linux-media",
+    "prelude-media/raspberry-pi",
+    "platform-superbird/knob-input",
+]
+# Orange Pi Zero 2W (Allwinner H618) with SPI screens, software H.264
+# decoding and the expansion board's headphone output.
+orange-pi = [
+    "linux-media",
+    "prelude-media/orange-pi",
+    "platform-superbird/knob-input",
+]
 
 [dependencies]
 clap.workspace = true

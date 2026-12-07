@@ -24,6 +24,13 @@
 
 <p align="center"><img width=600 src="https://usenocturne.com/images/prelude.png" alt="Prelude screenshot"></p>
 
+## Single-board-computer builds (this fork)
+
+This fork also runs on small Linux boards with SPI screens instead of a Car Thing:
+
+* **Orange Pi Zero 2W:** `cargo build --release -p preluded --features orange-pi`. See [orange-pi/README.md](orange-pi/README.md).
+* **Raspberry Pi Zero 2 W:** `cargo build --release -p preluded --features raspberry-pi`. See [raspberry-pi/README.md](raspberry-pi/README.md).
+
 ## Setup
 
 > [!WARNING]

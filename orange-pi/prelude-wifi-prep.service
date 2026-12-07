@@ -1,0 +1,14 @@
+# Install as /etc/systemd/system/prelude-wifi-prep.service
+[Unit]
+Description=Prepare the Orange Pi Wi-Fi radio for Prelude's access point
+After=aw859a-wifi.service NetworkManager.service
+Wants=aw859a-wifi.service
+Before=preluded.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/prelude-wifi-prep.sh wlan0
+
+[Install]
+WantedBy=multi-user.target

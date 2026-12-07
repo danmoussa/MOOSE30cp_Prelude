@@ -1,0 +1,20 @@
+# Install as /etc/systemd/system/preluded.service
+[Unit]
+Description=Prelude CarPlay / Android Auto on an SPI touch screen
+After=dbus.service bluetooth.service network-pre.target prelude-touch.service
+Wants=bluetooth.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/preluded
+ExecStartPre=/usr/bin/mkdir -p /var/lib/prelude/airplay /var/lib/prelude/pairing-records /run/prelude
+ExecStart=/usr/local/bin/preluded --config /etc/prelude/config.toml
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=60s
+LimitRTPRIO=20
+Nice=-20
+
+[Install]
+WantedBy=multi-user.target

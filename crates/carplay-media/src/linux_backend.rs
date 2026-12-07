@@ -16,19 +16,19 @@ use std::{
 use crate::{
     AlsaEndpoint, AudioFormatId, AudioLatencyConfig, AudioLatencySnapshot, AudioMixPolicy,
     AudioMixerPlan, AudioOutputDelay, AudioStreamConfig, AudioStreamId, CapsPlan, CapsValue,
-    EncodedAudioCodec, EncryptedAudioFrame, EncryptedVideoFrame, Error, LinuxDisplayHandle,
-    MICROPHONE_CAPTURE_PERIOD_MICROS, MIXER_OUTPUT_BUFFER_MICROS, MIXER_TEST_TONE_SAMPLES,
-    MicrophoneCodec, MicrophoneConfig, MicrophonePacket, MicrophonePacketizer, Result,
-    TARGET_VIDEO_DEVICE, TARGET_VIDEO_DRIVER_ATTRIBUTE, UNITY_GAIN_Q15, UsbDacMatcher,
-    VideoBackpressureConfig, VideoBackpressureStats, VideoCodecConfiguration,
-    VideoFrameDisposition, VideoIngressBuffer, VideoPipelinePlan, WireVideoCodec,
+    EncodedAudioCodec, EncryptedAudioFrame, EncryptedVideoFrame, Error, FramePresenter,
+    LinuxDisplayHandle, MICROPHONE_CAPTURE_PERIOD_MICROS, MIXER_OUTPUT_BUFFER_MICROS,
+    MIXER_TEST_TONE_SAMPLES, MicrophoneCodec, MicrophoneConfig, MicrophonePacket,
+    MicrophonePacketizer, Result, TARGET_VIDEO_DEVICE, TARGET_VIDEO_DRIVER_ATTRIBUTE,
+    UNITY_GAIN_Q15, UsbDacMatcher, VideoBackpressureConfig, VideoBackpressureStats,
+    VideoCodecConfiguration, VideoFrameDisposition, VideoIngressBuffer, VideoPipelinePlan,
+    WireVideoCodec,
     backend_plan::AudioGainRamp,
     backpressure::{DecodeStallWatchdog, StartupSampleDisposition, VideoStartupRenderGate},
     decoder_flush::{DecoderFlush, FlushPacing, take_flush_output},
     pipeline_state::{PipelineLifecycleState, require_settled_state, video_start_is_settled},
     presentation_timing::{VideoPresentationClock, VideoPresentationSchedule},
     resolve_builtin_microphone, resolve_usb_dac, revalidate_usb_dac, validate_video_decoder_target,
-    wayland_presenter::WaylandPresenter,
     worker_lifecycle::receive_startup_or_join,
 };
 use gstreamer as gst;
@@ -304,14 +304,16 @@ impl LinuxVideoBackend {
         gst::init()
             .map_err(|error| Error::Backend(format!("cannot initialize GStreamer: {error}")))?;
         probe_target_video_decoder()?;
-        require_factory("v4l2h264dec")?;
+        require_factory(crate::backend_plan::H264_DECODER_FACTORY)?;
+        #[cfg(feature = "software-h264")]
+        require_factory("videoconvert")?;
         for factory in ["appsrc", "h264parse", "queue", "appsink"] {
             require_factory(factory)?;
         }
         if let Some(display) = display {
             display.check()?;
         } else {
-            WaylandPresenter::connect(
+            FramePresenter::connect(
                 usize::from(crate::SCREEN_WIDTH),
                 usize::from(crate::SCREEN_HEIGHT),
             )
@@ -321,8 +323,13 @@ impl LinuxVideoBackend {
     }
 
     pub fn hevc_available() -> bool {
+        // CPU decoding keeps the phone on H.264, which is far cheaper to
+        // decode in software than H.265.
+        if cfg!(feature = "software-h264") {
+            return false;
+        }
         gst::init().is_ok()
-            && ["h265parse", "v4l2h265dec"]
+            && ["h265parse", crate::backend_plan::H265_DECODER_FACTORY]
                 .into_iter()
                 .all(|factory| require_factory(factory).is_ok())
     }
@@ -536,7 +543,7 @@ fn video_worker(context: VideoWorkerContext) -> Result<VideoBackpressureStats> {
     let mut presenter = if display.is_some() {
         None
     } else {
-        let initialized = WaylandPresenter::connect(
+        let initialized = FramePresenter::connect(
             usize::from(crate::SCREEN_WIDTH),
             usize::from(crate::SCREEN_HEIGHT),
         )
@@ -579,7 +586,7 @@ fn video_worker(context: VideoWorkerContext) -> Result<VideoBackpressureStats> {
         if cancel.load(Ordering::Acquire) {
             break;
         }
-        if presenter.as_ref().is_some_and(WaylandPresenter::is_closed) {
+        if presenter.as_ref().is_some_and(FramePresenter::is_closed) {
             break;
         }
         if let Some(display) = &display {
@@ -803,10 +810,10 @@ impl VideoGstPipeline {
             )?;
         }
         let decoder = make(plan.elements[3].factory, "hardware-decoder")?;
-        require_string_property_equals(&decoder, "device", TARGET_VIDEO_DEVICE)?;
-        set_enum_checked(&decoder, "output-io-mode", "mmap")?;
-        set_enum_checked(&decoder, "capture-io-mode", "mmap")?;
-        set_checked(&decoder, "discard-corrupted-frames", true)?;
+        configure_decoder(&decoder)?;
+        // The CPU decoder emits I420; the renderer wants NV12.
+        #[cfg(feature = "software-h264")]
+        let converter = make("videoconvert", "software-decoder-convert")?;
         install_decoder_caps_adapter(&parser)?;
         let flush_outputs = FlushOutputs::default();
         if low_latency && h264 {
@@ -822,27 +829,21 @@ impl VideoGstPipeline {
         set_checked(&renderer_queue, "max-size-bytes", 0_u32)?;
         set_checked(&renderer_queue, "max-size-time", 0_u64)?;
         let sink_element = make("appsink", "screen-sink")?;
-        pipeline
-            .add_many([
-                &source_element,
-                &parser,
-                &parser_caps,
-                &decoder_queue,
-                &decoder,
-                &renderer_queue,
-                &sink_element,
-            ])
-            .map_err(gst_error("cannot add video pipeline elements"))?;
-        gst::Element::link_many([
+        let mut elements = vec![
             &source_element,
             &parser,
             &parser_caps,
             &decoder_queue,
             &decoder,
-            &renderer_queue,
-            &sink_element,
-        ])
-        .map_err(gst_error("cannot link video pipeline"))?;
+        ];
+        #[cfg(feature = "software-h264")]
+        elements.push(&converter);
+        elements.extend([&renderer_queue, &sink_element]);
+        pipeline
+            .add_many(elements.iter().copied())
+            .map_err(gst_error("cannot add video pipeline elements"))?;
+        gst::Element::link_many(elements.iter().copied())
+            .map_err(gst_error("cannot link video pipeline"))?;
         let source = source_element
             .downcast::<gst_app::AppSrc>()
             .map_err(|_| Error::Backend("appsrc has the wrong runtime type".to_owned()))?;
@@ -1113,6 +1114,26 @@ fn video_sink_capacity(output_delay: AudioOutputDelay) -> u32 {
         .saturating_add(2)
 }
 
+#[cfg(not(feature = "software-h264"))]
+fn configure_decoder(decoder: &gst::Element) -> Result<()> {
+    require_string_property_equals(decoder, "device", TARGET_VIDEO_DEVICE)?;
+    set_enum_checked(decoder, "output-io-mode", "mmap")?;
+    set_enum_checked(decoder, "capture-io-mode", "mmap")?;
+    set_checked(decoder, "discard-corrupted-frames", true)?;
+    Ok(())
+}
+
+/// Threads for the CPU decoder: the four Cortex-A53 cores of an H618.
+#[cfg(feature = "software-h264")]
+const SOFTWARE_DECODER_THREADS: i32 = 4;
+
+#[cfg(feature = "software-h264")]
+fn configure_decoder(decoder: &gst::Element) -> Result<()> {
+    set_checked(decoder, "max-threads", SOFTWARE_DECODER_THREADS)?;
+    set_checked(decoder, "output-corrupt", false)?;
+    Ok(())
+}
+
 fn discard_flush_pictures(decoder: &gst::Element, pending: FlushOutputs) -> Result<()> {
     let source_pad = decoder
         .static_pad("src")
@@ -1194,7 +1215,7 @@ impl Drop for VideoGstPipeline {
 
 fn render_sample(
     sample: &gst::Sample,
-    presenter: Option<&mut WaylandPresenter>,
+    presenter: Option<&mut FramePresenter>,
     display: Option<&LinuxDisplayHandle>,
     display_source: Option<u64>,
 ) -> Result<()> {
@@ -1311,14 +1332,42 @@ enum ResolvedAudioOutput {
         endpoint: AlsaEndpoint,
         device: String,
     },
+    #[cfg(feature = "named-audio-card")]
+    Named {
+        card_id: String,
+        endpoint: AlsaEndpoint,
+        device: String,
+    },
     #[cfg(test)]
     Test { device: String },
 }
+
+/// With `named-audio-card`, CarPlay audio plays to the ALSA card whose id is
+/// in this variable (the Orange Pi expansion board's headphone jack is
+/// "audiocodec") instead of a USB DAC. Unset keeps the USB DAC route.
+#[cfg(feature = "named-audio-card")]
+const AUDIO_CARD_VARIABLE: &str = "PRELUDE_AUDIO_CARD";
 
 impl ResolvedAudioOutput {
     fn resolve(route: AudioOutputRoute) -> Result<Self> {
         match route {
             AudioOutputRoute::UsbAlsa(matcher) => {
+                #[cfg(feature = "named-audio-card")]
+                if let Some(card_id) = std::env::var(AUDIO_CARD_VARIABLE)
+                    .ok()
+                    .map(|card| card.trim().to_owned())
+                    .filter(|card| !card.is_empty())
+                {
+                    let endpoint = crate::resolve_named_playback_card(Path::new("/sys"), &card_id)?;
+                    prepare_usb_playback_controls(endpoint.card_id())?;
+                    // plughw lets ALSA convert to whatever the codec accepts.
+                    let device = endpoint.alsa_device().replacen("hw:", "plughw:", 1);
+                    return Ok(Self::Named {
+                        card_id,
+                        endpoint,
+                        device,
+                    });
+                }
                 let endpoint = resolve_usb_dac(Path::new("/sys"), &matcher)?;
                 prepare_usb_playback_controls(endpoint.card_id())?;
                 let device = endpoint.alsa_device();
@@ -1336,6 +1385,8 @@ impl ResolvedAudioOutput {
     fn device(&self) -> &str {
         match self {
             Self::Usb { device, .. } => device,
+            #[cfg(feature = "named-audio-card")]
+            Self::Named { device, .. } => device,
             #[cfg(test)]
             Self::Test { device } => device,
         }
@@ -1346,6 +1397,19 @@ impl ResolvedAudioOutput {
             Self::Usb {
                 matcher, endpoint, ..
             } => revalidate_usb_dac(Path::new("/sys"), matcher, endpoint),
+            #[cfg(feature = "named-audio-card")]
+            Self::Named {
+                card_id, endpoint, ..
+            } => {
+                let current = crate::resolve_named_playback_card(Path::new("/sys"), card_id)?;
+                if current == *endpoint {
+                    Ok(())
+                } else {
+                    Err(Error::Backend(
+                        "ALSA playback card changed after discovery".to_owned(),
+                    ))
+                }
+            }
             #[cfg(test)]
             Self::Test { .. } => Ok(()),
         }
@@ -2840,6 +2904,11 @@ impl ResolvedMicrophoneInput {
             MicrophoneInputRoute::BuiltInSuperbird => {
                 let endpoint = resolve_builtin_microphone(Path::new("/sys"))?;
                 let device = endpoint.alsa_device();
+                // On the Pi the "built-in" microphone is a USB sound card's
+                // input, usually mono: let ALSA's plug layer convert it to the
+                // stereo 48 kHz format the capture pipeline asks for.
+                #[cfg(feature = "usb-microphone")]
+                let device = device.replacen("hw:", "plughw:", 1);
                 Ok(Self::BuiltIn { endpoint, device })
             }
         }
@@ -3290,16 +3359,21 @@ fn pcm_s16le_level(pcm: &[u8]) -> Option<MicrophoneCaptureLevel> {
 }
 
 fn probe_target_video_decoder() -> Result<()> {
+    // The CPU decoder has no device node to check.
+    if cfg!(feature = "software-h264") {
+        return Ok(());
+    }
     validate_video_decoder_target(
         Path::new(TARGET_VIDEO_DEVICE),
         Path::new(TARGET_VIDEO_DRIVER_ATTRIBUTE),
     )?;
-    let metadata = fs::metadata(TARGET_VIDEO_DEVICE)
-        .map_err(|error| Error::Backend(format!("cannot inspect /dev/video1: {error}")))?;
+    let metadata = fs::metadata(TARGET_VIDEO_DEVICE).map_err(|error| {
+        Error::Backend(format!("cannot inspect {TARGET_VIDEO_DEVICE}: {error}"))
+    })?;
     if !metadata.file_type().is_char_device() {
-        return Err(Error::Backend(
-            "required /dev/video1 target is not a character device".to_owned(),
-        ));
+        return Err(Error::Backend(format!(
+            "required {TARGET_VIDEO_DEVICE} target is not a character device"
+        )));
     }
     Ok(())
 }

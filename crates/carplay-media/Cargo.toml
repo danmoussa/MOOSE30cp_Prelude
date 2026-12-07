@@ -17,6 +17,26 @@ linux-backend = [
     "dep:tracing",
     "dep:wayland-client",
 ]
+# Single-board-computer builds. The board features combine the building
+# blocks below them.
+raspberry-pi = ["linux-backend", "spi-display", "pi-codec", "usb-microphone"]
+orange-pi = [
+    "linux-backend",
+    "spi-display",
+    "software-h264",
+    "usb-microphone",
+    "named-audio-card",
+]
+# Present on SPI panels instead of a Wayland compositor.
+spi-display = ["linux-backend", "dep:gpiocdev", "dep:spidev"]
+# Raspberry Pi VideoCore stateful H.264 decoder at /dev/video10.
+pi-codec = ["linux-backend"]
+# Decode H.264 on the CPU with GStreamer's avdec_h264 (gst-libav).
+software-h264 = ["linux-backend"]
+# The "built-in" microphone is a USB sound card's input.
+usb-microphone = ["linux-backend"]
+# Play to an ALSA card named by PRELUDE_AUDIO_CARD instead of a USB DAC.
+named-audio-card = ["linux-backend"]
 
 [dependencies]
 chacha20poly1305 = "0.10.1"
@@ -33,6 +53,8 @@ gstreamer-app = { version = "0.23.5", optional = true }
 gstreamer-video = { version = "0.23.6", optional = true }
 smithay-client-toolkit = { workspace = true, optional = true }
 wayland-client = { workspace = true, optional = true }
+gpiocdev = { version = "0.7", optional = true }
+spidev = { version = "0.6", optional = true }
 
 [dev-dependencies]
 prelude-net = { path = "../carplay-net" }

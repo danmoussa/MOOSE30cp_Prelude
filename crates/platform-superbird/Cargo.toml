@@ -5,6 +5,12 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = []
+# Single-board-computer builds: knob, knob push and Back come from a
+# device-tree overlay, and the touchscreen is optional.
+knob-input = []
+
 [dependencies]
 fs2.workspace = true
 nix.workspace = true

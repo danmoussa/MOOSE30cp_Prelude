@@ -10,7 +10,10 @@ const MAXIMUM_SYSFS_ATTRIBUTE_BYTES: u64 = 256;
 const MAXIMUM_USB_MATCHES: usize = 2;
 pub const BUILT_IN_MICROPHONE_CARD_ID: &str = "Superbird";
 pub const BUILT_IN_MICROPHONE_DEVICE: u8 = 0;
+#[cfg(not(feature = "pi-codec"))]
 pub const TARGET_VIDEO_DRIVER_ATTRIBUTE: &str = "/sys/class/video4linux/video1/name";
+#[cfg(feature = "pi-codec")]
+pub const TARGET_VIDEO_DRIVER_ATTRIBUTE: &str = "/sys/class/video4linux/video10/name";
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct UsbDacMatcher {
@@ -272,22 +275,73 @@ pub fn resolve_builtin_microphone(sysfs_root: &Path) -> Result<AlsaEndpoint> {
     exactly_one(matches, "built-in Superbird microphone")
 }
 
-pub fn validate_video_decoder_target(device_path: &Path, driver_name_path: &Path) -> Result<()> {
-    if device_path != Path::new(crate::TARGET_VIDEO_DEVICE) {
+/// Finds the playback PCM device 0 of the ALSA card whose id is `card_id`
+/// (for example the Orange Pi H618 codec, "audiocodec").
+pub fn resolve_named_playback_card(sysfs_root: &Path, card_id: &str) -> Result<AlsaEndpoint> {
+    if card_id.is_empty() || card_id.len() > 64 || !card_id.is_ascii() {
         return Err(Error::Backend(
-            "hardware decoder path is not the required /dev/video1 target".to_owned(),
+            "ALSA playback card id must be 1..=64 ASCII characters".to_owned(),
         ));
     }
+    let sound_root = sysfs_root.join("class/sound");
+    let mut matches = Vec::new();
+    for entry in fs::read_dir(&sound_root).map_err(|error| {
+        Error::Backend(format!("cannot enumerate ALSA cards from sysfs: {error}"))
+    })? {
+        let entry = entry.map_err(|error| {
+            Error::Backend(format!(
+                "cannot read an ALSA sysfs directory entry: {error}"
+            ))
+        })?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !is_card_directory(&name) {
+            continue;
+        }
+        let path = entry.path();
+        if read_optional_attribute(&path.join("id"))?.as_deref() != Some(card_id) {
+            continue;
+        }
+        let card_number = &name[4..];
+        if !sound_root.join(format!("pcmC{card_number}D0p")).exists() {
+            return Err(Error::Backend(format!(
+                "ALSA card {card_id} has no playback PCM device 0"
+            )));
+        }
+        matches.push(AlsaEndpoint {
+            card_id: card_id.to_owned(),
+            device: 0,
+            sysfs_card_path: canonical_sysfs_path(&path)?,
+            usb_device_path: None,
+            usb_identity: None,
+        });
+        if matches.len() >= MAXIMUM_USB_MATCHES {
+            break;
+        }
+    }
+    exactly_one(matches, "named ALSA playback card")
+}
+
+pub fn validate_video_decoder_target(device_path: &Path, driver_name_path: &Path) -> Result<()> {
+    if device_path != Path::new(crate::TARGET_VIDEO_DEVICE) {
+        return Err(Error::Backend(format!(
+            "hardware decoder path is not the required {} target",
+            crate::TARGET_VIDEO_DEVICE
+        )));
+    }
     if !device_path.exists() {
-        return Err(Error::Backend(
-            "required /dev/video1 hardware decoder is absent".to_owned(),
-        ));
+        return Err(Error::Backend(format!(
+            "required {} hardware decoder is absent",
+            crate::TARGET_VIDEO_DEVICE
+        )));
     }
     let driver_name = read_required_attribute(driver_name_path, "video decoder name")?;
     if driver_name != crate::TARGET_VIDEO_DRIVER_NAME {
-        return Err(Error::Backend(
-            "video1 is not the required meson-video-decoder target".to_owned(),
-        ));
+        return Err(Error::Backend(format!(
+            "{} is not the required {} decoder",
+            crate::TARGET_VIDEO_DEVICE,
+            crate::TARGET_VIDEO_DRIVER_NAME
+        )));
     }
     Ok(())
 }
@@ -696,6 +750,18 @@ mod tests {
         fs::write(root.path().join("class/sound/card2/id"), "Superbird\n").expect("id");
         let endpoint = resolve_builtin_microphone(root.path()).expect("endpoint");
         assert_eq!(endpoint.alsa_device(), "hw:CARD=Superbird,DEV=0");
+    }
+
+    #[test]
+    fn named_playback_card_requires_card_id_and_playback_device_zero() {
+        let root = TempDir::new().expect("tempdir");
+        fs::create_dir_all(root.path().join("class/sound/card1")).expect("card");
+        fs::write(root.path().join("class/sound/card1/id"), "audiocodec\n").expect("id");
+        assert!(resolve_named_playback_card(root.path(), "audiocodec").is_err());
+        fs::create_dir_all(root.path().join("class/sound/pcmC1D0p")).expect("playback");
+        let endpoint = resolve_named_playback_card(root.path(), "audiocodec").expect("endpoint");
+        assert_eq!(endpoint.alsa_device(), "hw:CARD=audiocodec,DEV=0");
+        assert!(resolve_named_playback_card(root.path(), "missing").is_err());
     }
 
     #[test]

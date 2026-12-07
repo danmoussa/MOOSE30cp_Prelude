@@ -1,0 +1,14 @@
+# Install as /etc/systemd/system/prelude-touch.service
+[Unit]
+Description=CST816D touch bridge for Prelude
+Before=preluded.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/prelude-touch
+ExecStart=/usr/local/bin/cst816_touch_bridge.py
+Restart=always
+RestartSec=1s
+
+[Install]
+WantedBy=multi-user.target

@@ -10,8 +10,26 @@ use crate::{
 pub const SCREEN_WIDTH: u16 = 800;
 pub const SCREEN_HEIGHT: u16 = 480;
 pub const SCREEN_FRAMES_PER_SECOND: u16 = 30;
+#[cfg(not(feature = "pi-codec"))]
 pub const TARGET_VIDEO_DEVICE: &str = "/dev/video1";
+#[cfg(not(feature = "pi-codec"))]
 pub const TARGET_VIDEO_DRIVER_NAME: &str = "meson-video-decoder";
+// Raspberry Pi Zero 2 W / 3 / 4: the VideoCore stateful H.264 decoder.
+#[cfg(feature = "pi-codec")]
+pub const TARGET_VIDEO_DEVICE: &str = "/dev/video10";
+#[cfg(feature = "pi-codec")]
+pub const TARGET_VIDEO_DRIVER_NAME: &str = "bcm2835-codec-decode";
+/// GStreamer decoder elements. The hardware V4L2 decoders by default; with
+/// `software-h264` the CPU decoders from gst-libav (H.265 stays disabled
+/// there, see `LinuxVideoBackend::hevc_available`).
+#[cfg(not(feature = "software-h264"))]
+pub const H264_DECODER_FACTORY: &str = "v4l2h264dec";
+#[cfg(not(feature = "software-h264"))]
+pub const H265_DECODER_FACTORY: &str = "v4l2h265dec";
+#[cfg(feature = "software-h264")]
+pub const H264_DECODER_FACTORY: &str = "avdec_h264";
+#[cfg(feature = "software-h264")]
+pub const H265_DECODER_FACTORY: &str = "avdec_h265";
 pub const MAXIMUM_CODEC_DATA_BYTES: usize = 64 * 1024;
 pub const MAXIMUM_BACKEND_FRAME_BYTES: usize = 8 * 1024 * 1024;
 pub const MAXIMUM_AUDIO_STREAMS: usize = 3;
@@ -66,8 +84,8 @@ pub struct VideoPipelinePlan {
 impl VideoPipelinePlan {
     pub fn new(configuration: &VideoCodecConfiguration) -> Result<Self> {
         let (media_type, stream_format, parser, decoder) = match configuration.codec {
-            WireVideoCodec::H264 => ("video/x-h264", "avc", "h264parse", "v4l2h264dec"),
-            WireVideoCodec::H265 => ("video/x-h265", "hvc1", "h265parse", "v4l2h265dec"),
+            WireVideoCodec::H264 => ("video/x-h264", "avc", "h264parse", H264_DECODER_FACTORY),
+            WireVideoCodec::H265 => ("video/x-h265", "hvc1", "h265parse", H265_DECODER_FACTORY),
         };
         if configuration.codec_data.is_empty()
             || configuration.codec_data.len() > MAXIMUM_CODEC_DATA_BYTES
@@ -875,10 +893,10 @@ mod tests {
     #[test]
     fn video_plan_is_fixed_to_target_stateful_decoder_and_avc_caps() {
         let plan = VideoPipelinePlan::new(&h264_configuration()).expect("plan");
-        assert_eq!(plan.decoder_device, "/dev/video1");
-        assert_eq!(plan.decoder_driver_name, "meson-video-decoder");
+        assert_eq!(plan.decoder_device, TARGET_VIDEO_DEVICE);
+        assert_eq!(plan.decoder_driver_name, TARGET_VIDEO_DRIVER_NAME);
         assert_eq!(plan.elements[2].factory, "queue");
-        assert_eq!(plan.elements[3].factory, "v4l2h264dec");
+        assert_eq!(plan.elements[3].factory, H264_DECODER_FACTORY);
         assert_eq!(
             plan.input_caps.field("stream-format"),
             Some(&CapsValue::String("avc".to_owned()))
@@ -895,7 +913,7 @@ mod tests {
         assert_eq!(
             plan.elements
                 .iter()
-                .filter(|element| element.factory == "v4l2h264dec")
+                .filter(|element| element.factory == H264_DECODER_FACTORY)
                 .count(),
             1
         );
@@ -912,7 +930,7 @@ mod tests {
             Some(&CapsValue::String("hvc1".to_owned()))
         );
         assert_eq!(plan.elements[1].factory, "h265parse");
-        assert_eq!(plan.elements[3].factory, "v4l2h265dec");
+        assert_eq!(plan.elements[3].factory, H265_DECODER_FACTORY);
     }
 
     #[test]

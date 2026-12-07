@@ -1,0 +1,13 @@
+# Install as /etc/systemd/system/prelude-gauge.service
+[Unit]
+Description=Prelude 1.47in gauge screen
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/prelude-gauge
+ExecStart=/usr/local/bin/gauge_1in47.py
+Restart=always
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

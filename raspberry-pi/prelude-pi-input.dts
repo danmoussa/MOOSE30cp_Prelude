@@ -1,0 +1,65 @@
+// Knob and Back button for Prelude on a Raspberry Pi.
+//
+// Creates the two input devices the raspberry-pi build looks for:
+//   "prelude-keys"   gpio-keys with Select (knob push) and Back
+//   "prelude-rotary" rotary encoder reporting REL_HWHEEL
+//
+// The encoder's common pin and the buttons' other leg go to GND;
+// internal pull-ups are on.
+//   Encoder A / B ........ GPIO5 (pin 29) / GPIO6 (pin 31)
+//   Select (encoder push)  GPIO26 (pin 37)  KEY_ENTER
+//   Back ................. GPIO22 (pin 15)  KEY_ESC
+//
+// install-on-pi.sh compiles and enables this overlay.
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target = <&gpio>;
+		__overlay__ {
+			prelude_input_pins: prelude_input_pins {
+				brcm,pins = <5 6 26 22>;
+				brcm,function = <0>; /* input */
+				brcm,pull = <2>;     /* pull-up */
+			};
+		};
+	};
+
+	fragment@1 {
+		target-path = "/";
+		__overlay__ {
+			prelude-keys {
+				compatible = "gpio-keys";
+				label = "prelude-keys";
+				pinctrl-names = "default";
+				pinctrl-0 = <&prelude_input_pins>;
+
+				select {
+					label = "select";
+					linux,code = <28>;
+					gpios = <&gpio 26 1>;
+					debounce-interval = <20>;
+				};
+				back {
+					label = "back";
+					linux,code = <1>;
+					gpios = <&gpio 22 1>;
+					debounce-interval = <20>;
+				};
+			};
+
+			prelude-rotary {
+				compatible = "rotary-encoder";
+				gpios = <&gpio 5 0>, <&gpio 6 0>;
+				linux,axis = <6>; /* REL_HWHEEL */
+				rotary-encoder,relative-axis;
+				/* One event per detent on common EC11 encoders. */
+				rotary-encoder,steps-per-period = <4>;
+			};
+		};
+	};
+};

@@ -1,0 +1,13 @@
+# Builds preluded for Orange Pi OS (Debian 12 "bookworm") on the Orange Pi Zero 2W.
+# On an Apple Silicon Mac this runs natively as arm64, no emulation.
+FROM --platform=linux/arm64 debian:bookworm
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential ca-certificates clang curl git pkg-config \
+        libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+        libssl-dev libudev-dev libusb-1.0-0-dev libwayland-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+ENV PATH="/root/.cargo/bin:${PATH}"
+WORKDIR /src

@@ -1,0 +1,75 @@
+# Prelude on a Raspberry Pi Zero 2 W with a Waveshare 2" touch screen.
+# Install as /etc/prelude/config.toml.
+#
+# Some value names still say "amlogic_v4l2" and "built_in_superbird": the
+# raspberry-pi build maps those to the Pi's H.264 decoder (/dev/video10) and
+# to the USB sound card's microphone (renamed "Superbird" by
+# /etc/modprobe.d/prelude-audio.conf).
+
+state_dir = "/var/lib/prelude"
+
+[usb]
+polling_interval_ms = 1000
+configuration = 6
+configuration_is_private = true
+allow_configuration_changes = true
+allow_private_apple_configuration = true
+allow_private_lockdown_service = true
+allow_first_time_pairing = true
+pairing_records_directory = "/var/lib/prelude/pairing-records"
+configuration_reconnect_timeout_ms = 15000
+mux_io_timeout_ms = 5000
+
+[projection]
+mode = "automatic"
+allow_experimental_private_protocol = true
+require_complete_capabilities = true
+
+[android_auto]
+enable_live_session = true
+head_unit_name = "Prelude"
+ui_density_dpi = 170
+
+[iap2]
+enable_live_session = true
+# The Car Thing reads these from its device tree; other boards set them here.
+accessory_name = "Prelude"
+model_identifier = "Prelude"
+manufacturer = "Prelude"
+serial_number = "PRELUDE-PI-0001"
+firmware_version = "1.0"
+hardware_version = "Raspberry Pi Zero 2 W"
+
+[airplay]
+enable_live_receiver = true
+enable_live_input = true
+disable_audio_output = false
+# The visible CarPlay picture on the 2" screen: 40.8 mm wide, 24.5 mm tall
+# (320x192 of its 320x240 pixels). The small size makes CarPlay draw
+# larger controls.
+display_width_physical_mm = 41
+display_height_physical_mm = 25
+display_max_fps = 30
+setup_code_file = "/var/lib/prelude/airplay/setup-code"
+
+[media]
+video = "amlogic_v4l2"
+audio = "alsa_usb"
+microphone = "built_in_superbird"
+
+[media.usb_dac]
+
+[platform]
+ui_rotation_degrees = 270
+diagnostic_level = "debug"
+
+[platform.ambient_light]
+enabled = false
+automatic_brightness = false
+automatic_night_mode = false
+
+[wireless]
+enabled = true
+# The USB Wi-Fi adapter (5 GHz, access-point mode). The Pi's own radio is wlan0.
+wifi_interface = "wlan1"
+country = "US"

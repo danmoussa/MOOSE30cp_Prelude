@@ -21,9 +21,21 @@ use crate::{
 };
 
 const DEFAULT_INPUT_DIRECTORY: &str = "/dev/input";
+#[cfg(not(feature = "knob-input"))]
 const DEFAULT_GPIO_NAME: &str = "gpio-keys-polled";
+#[cfg(not(feature = "knob-input"))]
 const DEFAULT_ROTARY_NAME: &str = "rotary";
+#[cfg(not(feature = "knob-input"))]
 const DEFAULT_TOUCH_NAME: &str = "tlsc6x";
+// Kernel input names created by the board's prelude input device-tree overlay.
+#[cfg(feature = "knob-input")]
+const DEFAULT_GPIO_NAME: &str = "prelude-keys";
+#[cfg(feature = "knob-input")]
+const DEFAULT_ROTARY_NAME: &str = "prelude-rotary";
+// The touchscreen is optional: name its input device (for example the
+// CST816D bridge's "prelude-touch") in PRELUDE_INPUT_TOUCH to enable it.
+#[cfg(feature = "knob-input")]
+const TOUCH_NAME_VARIABLE: &str = "PRELUDE_INPUT_TOUCH";
 const MAXIMUM_DEVICE_NAME_BYTES: usize = 128;
 const MAXIMUM_PATH_BYTES: usize = 4096;
 const MAXIMUM_CANDIDATES_LIMIT: usize = 256;
@@ -90,7 +102,8 @@ pub struct LinuxInputConfig {
     pub input_directory: PathBuf,
     pub gpio: DeviceSelector,
     pub rotary: DeviceSelector,
-    pub touch: DeviceSelector,
+    /// `None` when the device has no touchscreen (knob and keys only).
+    pub touch: Option<DeviceSelector>,
     pub grab_policy: GrabPolicy,
     pub parser: InputParserConfig,
     pub poll_interval: Duration,
@@ -119,7 +132,7 @@ impl Default for LinuxInputConfig {
             input_directory: PathBuf::from(DEFAULT_INPUT_DIRECTORY),
             gpio: DeviceSelector::named(DEFAULT_GPIO_NAME),
             rotary: DeviceSelector::named(DEFAULT_ROTARY_NAME),
-            touch: DeviceSelector::named(DEFAULT_TOUCH_NAME),
+            touch: default_touch_selector(),
             grab_policy: GrabPolicy::NonExclusive,
             parser: InputParserConfig::default(),
             poll_interval: Duration::from_millis(20),
@@ -128,15 +141,35 @@ impl Default for LinuxInputConfig {
     }
 }
 
+#[cfg(not(feature = "knob-input"))]
+fn default_touch_selector() -> Option<DeviceSelector> {
+    Some(DeviceSelector::named(DEFAULT_TOUCH_NAME))
+}
+
+#[cfg(feature = "knob-input")]
+fn default_touch_selector() -> Option<DeviceSelector> {
+    std::env::var(TOUCH_NAME_VARIABLE)
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .map(DeviceSelector::named)
+}
+
 impl LinuxInputConfig {
     fn validate(self) -> Result<Self, LinuxInputError> {
         validate_path(&self.input_directory)?;
         self.gpio.validate()?;
         self.rotary.validate()?;
-        self.touch.validate()?;
+        if let Some(touch) = &self.touch {
+            touch.validate()?;
+        }
+        let touch_name = self
+            .touch
+            .as_ref()
+            .map(|touch| touch.exact_kernel_name.as_str());
         if self.gpio.exact_kernel_name == self.rotary.exact_kernel_name
-            || self.gpio.exact_kernel_name == self.touch.exact_kernel_name
-            || self.rotary.exact_kernel_name == self.touch.exact_kernel_name
+            || touch_name == Some(self.gpio.exact_kernel_name.as_str())
+            || touch_name == Some(self.rotary.exact_kernel_name.as_str())
         {
             return Err(LinuxInputError::InvalidConfig(
                 "device role kernel names must be distinct",
@@ -290,7 +323,7 @@ impl std::fmt::Debug for RoleDevice {
 #[derive(Debug)]
 pub struct LinuxInputBackend {
     config: LinuxInputConfig,
-    devices: [RoleDevice; 3],
+    devices: Vec<RoleDevice>,
     parser: InputParser,
     clock: ReceiptClock,
     terminal: Option<LinuxInputTerminal>,
@@ -302,8 +335,7 @@ impl LinuxInputBackend {
         let config = config.validate()?;
         let gpio = discover_role(&config, DeviceRole::GpioKeys, &config.gpio)?;
         let rotary = discover_role(&config, DeviceRole::Rotary, &config.rotary)?;
-        let touch = discover_role(&config, DeviceRole::Touch, &config.touch)?;
-        let mut devices = [
+        let mut devices = vec![
             RoleDevice {
                 role: DeviceRole::GpioKeys,
                 device: gpio,
@@ -312,11 +344,13 @@ impl LinuxInputBackend {
                 role: DeviceRole::Rotary,
                 device: rotary,
             },
-            RoleDevice {
-                role: DeviceRole::Touch,
-                device: touch,
-            },
         ];
+        if let Some(selector) = &config.touch {
+            devices.push(RoleDevice {
+                role: DeviceRole::Touch,
+                device: discover_role(&config, DeviceRole::Touch, selector)?,
+            });
+        }
         if config.grab_policy == GrabPolicy::Exclusive {
             for index in 0..devices.len() {
                 if let Err(source) = devices[index].device.grab() {
@@ -616,7 +650,7 @@ mod tests {
     #[test]
     fn selectors_and_config_debug_redact_paths() {
         let config = LinuxInputConfig {
-            touch: DeviceSelector::at_path("tlsc6x", "/dev/input/event-secret"),
+            touch: Some(DeviceSelector::at_path("tlsc6x", "/dev/input/event-secret")),
             ..LinuxInputConfig::default()
         };
         let debug = format!("{config:?}");

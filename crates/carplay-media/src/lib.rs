@@ -19,11 +19,28 @@ mod pipeline_state;
 mod presentation_timing;
 mod screen_wire;
 mod session;
+#[cfg(all(target_os = "linux", feature = "spi-display"))]
+mod spi_presenter;
 mod timing_wire;
 mod video;
 mod video_latency;
-#[cfg(all(target_os = "linux", feature = "linux-backend"))]
+#[cfg(all(
+    target_os = "linux",
+    feature = "linux-backend",
+    not(feature = "spi-display")
+))]
 mod wayland_presenter;
+
+// The surface every video frame and host-UI overlay is presented on: the
+// Car Thing's Weston compositor, or two SPI panels on a Raspberry Pi.
+#[cfg(all(target_os = "linux", feature = "spi-display"))]
+pub(crate) use spi_presenter::SpiSplitPresenter as FramePresenter;
+#[cfg(all(
+    target_os = "linux",
+    feature = "linux-backend",
+    not(feature = "spi-display")
+))]
+pub(crate) use wayland_presenter::WaylandPresenter as FramePresenter;
 mod wire_crypto;
 #[cfg(any(test, all(target_os = "linux", feature = "linux-backend")))]
 mod worker_lifecycle;
@@ -49,8 +66,9 @@ pub use backpressure::{
 };
 pub use device_discovery::{
     AlsaEndpoint, BUILT_IN_MICROPHONE_CARD_ID, BUILT_IN_MICROPHONE_DEVICE,
-    TARGET_VIDEO_DRIVER_ATTRIBUTE, UsbDacMatcher, resolve_builtin_microphone, resolve_usb_dac,
-    revalidate_usb_dac, validate_video_decoder_target,
+    TARGET_VIDEO_DRIVER_ATTRIBUTE, UsbDacMatcher, resolve_builtin_microphone,
+    resolve_named_playback_card, resolve_usb_dac, revalidate_usb_dac,
+    validate_video_decoder_target,
 };
 #[cfg(all(target_os = "linux", feature = "linux-backend"))]
 pub use display_runtime::{LinuxDisplayHandle, LinuxDisplayRuntime};

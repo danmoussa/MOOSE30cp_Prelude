@@ -1,0 +1,66 @@
+// Knob and Back button for Prelude on an Orange Pi Zero 2W (Allwinner H618).
+//
+// Creates the two input devices the orange-pi build looks for:
+//   "prelude-keys"   gpio-keys with Select (knob push) and Back
+//   "prelude-rotary" rotary encoder reporting REL_HWHEEL
+//
+// The encoder's common pin and the buttons' other leg go to GND;
+// internal pull-ups are on.
+//   Encoder A / B ........ PI2 (pin 35) / PI16 (pin 37)
+//   Select (encoder push)  PI12 (pin 33)  KEY_ENTER
+//   Back ................. PI14 (pin 16)  KEY_ESC
+//
+// install-on-orangepi.sh compiles this into /boot/overlay-user and adds it
+// to user_overlays in /boot/orangepiEnv.txt.
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "allwinner,sun50i-h616";
+
+	fragment@0 {
+		target = <&pio>;
+		__overlay__ {
+			prelude_input_pins: prelude-input-pins {
+				pins = "PI2", "PI16", "PI12", "PI14";
+				function = "gpio_in";
+				bias-pull-up;
+			};
+		};
+	};
+
+	fragment@1 {
+		target-path = "/";
+		__overlay__ {
+			prelude-keys {
+				compatible = "gpio-keys";
+				label = "prelude-keys";
+				pinctrl-names = "default";
+				pinctrl-0 = <&prelude_input_pins>;
+
+				select {
+					label = "select";
+					linux,code = <28>;
+					gpios = <&pio 8 12 1>; /* PI12, active low */
+					debounce-interval = <20>;
+				};
+				back {
+					label = "back";
+					linux,code = <1>;
+					gpios = <&pio 8 14 1>; /* PI14, active low */
+					debounce-interval = <20>;
+				};
+			};
+
+			prelude-rotary {
+				compatible = "rotary-encoder";
+				gpios = <&pio 8 2 0>, <&pio 8 16 0>; /* PI2, PI16 */
+				linux,axis = <6>; /* REL_HWHEEL */
+				rotary-encoder,relative-axis;
+				/* One event per detent on common EC11 encoders. */
+				rotary-encoder,steps-per-period = <4>;
+			};
+		};
+	};
+};

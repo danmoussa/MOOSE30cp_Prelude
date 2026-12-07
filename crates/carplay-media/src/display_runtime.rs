@@ -10,9 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{
-    DurationStats, Error, Result, SCREEN_HEIGHT, SCREEN_WIDTH, wayland_presenter::WaylandPresenter,
-};
+use crate::{DurationStats, Error, FramePresenter, Result, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 const DISPLAY_POLL: Duration = Duration::from_millis(16);
 const DISPLAY_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -490,7 +488,7 @@ impl Drop for LinuxDisplayRuntime {
 
 fn run_display(shared: Arc<SharedDisplay>, startup: mpsc::SyncSender<Result<()>>) -> Result<()> {
     let mut presenter =
-        match WaylandPresenter::connect(usize::from(SCREEN_WIDTH), usize::from(SCREEN_HEIGHT)) {
+        match FramePresenter::connect(usize::from(SCREEN_WIDTH), usize::from(SCREEN_HEIGHT)) {
             Ok(presenter) => presenter,
             Err(detail) => {
                 let error = Error::Backend(detail);
